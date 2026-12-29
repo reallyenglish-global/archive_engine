@@ -147,3 +147,10 @@ The specs run against a small Rails application in `spec/dummy` and need a
 local PostgreSQL. They create the database `archive_engine_test` and rebuild
 its schema on every run. Set `DATABASE_URL`, or `DATABASE_HOST` and
 `DATABASE_NAME`, to use another server.
+
+## Restore and test boundaries
+
+- `ArchiveEngine::IsolatedRestore.new(store, statement_timeout_ms: 60_000)` sets a transaction-local PostgreSQL timeout per statement, not for the whole run. Use a positive integer up to 2,147,483,647 ms.
+- Rows use PostgreSQL JSONB semantics. JSON whitespace, key order and duplicate keys are not preserved (last value wins). Store original text separately if byte fidelity matters.
+- The immutable header records the original key fingerprint. After rewrapping, use the receipt for the current fingerprint.
+- Specs rebuild the public schema. Use a disposable PostgreSQL database named `archive_engine_test` only.

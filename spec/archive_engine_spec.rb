@@ -30,6 +30,17 @@ RSpec.describe ArchiveEngine do
   describe ArchiveEngine::ArchiveFile do
     let(:file) { described_class.new(path: path, data_key: key) }
 
+    it 'normalizes duplicate JSON keys using PostgreSQL JSONB semantics' do
+      Event.connection.execute(%q(UPDATE events SET raw_detail = '{"k":1,"k":2}'))
+      file.write(scope)
+      file.read do |_manifest, rows, blobs|
+        row = rows.to_a.first.last
+        expect(JSON.parse(row).fetch('raw_detail')).to eq('k' => 2)
+        expect(row.scan('"k"').size).to eq(1)
+        blobs.to_a
+      end
+    end
+
     it 'keeps every selected row exactly as PostgreSQL prints it and nothing else' do
       Event.create!(course_id: Course.create!(learner_id: owner.id).id, kind: 'attempt')
       manifest = file.write(scope)
@@ -170,6 +181,25 @@ RSpec.describe ArchiveEngine do
 
   describe ArchiveEngine::IsolatedRestore do
     let(:restore) { described_class.new(store) }
+
+    it 'rejects invalid statement timeouts' do
+      [0, -1, 2_147_483_648, '20'].each do |value|
+        expect { described_class.new(store, statement_timeout_ms: value) }.to raise_error(ArgumentError)
+      end
+    end
+
+    it 'rejects a truncated wrapped key and records the failed restore' do
+      receipt = store.archive(scope)
+      receipt.update!(wrapped_data_key: 'x')
+      expect(restore.call(receipt)).to have_attributes(outcome: 'failed', tables: nil, error_class: 'ArchiveEngine::Invalid')
+    end
+
+    it 'records a statement timeout and rolls back' do
+      receipt = store.archive(scope)
+      allow(ArchiveEngine::StagedRows).to receive(:fill) { |db, _| db.execute('SELECT pg_sleep(1)') }
+      check = described_class.new(store, statement_timeout_ms: 20).call(receipt)
+      expect(check).to have_attributes(outcome: 'failed', tables: nil, error_class: 'ActiveRecord::QueryCanceled')
+    end
 
     it 'loads both kinds of scope into a schema of its own, compares every row and leaves nothing behind' do
       before = [text('events'), text('snapshots'), text('learners')]
