@@ -11,7 +11,7 @@ module Dummy
     config.load_defaults 8.1
     config.eager_load = true
     config.active_storage.service = :test
-    config.logger = ActiveSupport::Logger.new(File.join(config.root, 'log/test.log'))
+    config.logger = ActiveSupport::Logger.new(IO::NULL)
     config.secret_key_base = 'dummy'
   end
 end
