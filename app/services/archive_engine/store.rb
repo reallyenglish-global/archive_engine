@@ -1,0 +1,124 @@
+# frozen_string_literal: true
+
+module ArchiveEngine
+  # Keeps archives in an Active Storage service and records a receipt for each.
+  # Verification downloads the stored object again: a good local file proves
+  # nothing about what was stored.
+  class Store
+    # @param keyring [Keyring]
+    # @param application [String] written into the clear-text header
+    def initialize(service_name:, keyring:, application:, max_bytes: 1.gigabyte)
+      @service = ActiveStorage::Blob.services.fetch(service_name)
+      @service_name = service_name
+      @keyring = keyring
+      @application = application
+      @max_bytes = max_bytes
+    end
+
+    # Yields the receipt inside the transaction that marks it verified, so the
+    # caller's own bookkeeping commits or rolls back with it.
+    # @param scope [Scope]
+    # @return [ArchiveReceipt] a verified receipt
+    def archive(scope, expected_selection: nil, &)
+      # Left by an interrupted attempt. Its object, if any, stays traceable.
+      ArchiveReceipt.current.of(scope).where(verified_at: nil).find_each(&:cancel!)
+      object_key = "archives/#{scope.scope_type}/#{scope.scope_id}/#{SecureRandom.uuid}"
+      data_key = SecureRandom.random_bytes(Keyring::KEY_BYTES)
+      receipt = ArchiveReceipt.create!(
+        scope_type: scope.scope_type, scope_id: scope.scope_id, subject_user_id: scope.subject_user_id,
+        format: ArchiveFile::FORMAT, service_name: @service_name, object_key: object_key,
+        key_fingerprint: @keyring.current, wrapped_data_key: @keyring.wrap(data_key, context: object_key)
+      )
+      upload(receipt, scope, data_key, expected_selection)
+      verify!(receipt, &)
+      receipt
+    end
+
+    # Yields the stored archive after checking it against its receipt.
+    # @yieldparam [ArchiveFile]
+    def with_archive(receipt)
+      raise Invalid, 'archive was erased' if receipt.erased_at || receipt.wrapped_data_key.nil?
+      raise Invalid, 'archive is in another service' unless receipt.service_name == @service_name
+      raise Invalid, 'archive has an unknown format' unless receipt.format == ArchiveFile::FORMAT
+
+      data_key = @keyring.unwrap(receipt.wrapped_data_key, fingerprint: receipt.key_fingerprint, context: receipt.object_key)
+      Dir.mktmpdir('archive') do |directory|
+        path = File.join(directory, 'archive')
+        File.open(path, 'wb', 0o600) { |file| @service.download(receipt.object_key) { |chunk| file.write(chunk) } }
+        raise Invalid, 'stored archive differs from its receipt' unless Digest::SHA256.file(path).hexdigest == receipt.sha256
+
+        yield ArchiveFile.new(path: path, data_key: data_key)
+      end
+    end
+
+    # Moves one receipt to the master key in use. The stored object is untouched.
+    def rewrap!(receipt)
+      receipt.with_lock do
+        raise Invalid, 'archive was erased' if receipt.wrapped_data_key.nil?
+
+        data_key = @keyring.unwrap(receipt.wrapped_data_key, fingerprint: receipt.key_fingerprint, context: receipt.object_key)
+        receipt.update!(key_fingerprint: @keyring.current, wrapped_data_key: @keyring.wrap(data_key, context: receipt.object_key))
+      end
+    end
+
+    # Makes one archive unreadable for good, for erasing a learner. The key goes
+    # first, which is enough even where the bucket keeps old object versions.
+    # Removing the object can fail and be repeated. Nothing calls this yet.
+    def erase!(receipt)
+      raise Invalid, 'archive is in another service' unless receipt.service_name == @service_name
+
+      receipt.with_lock { receipt.update!(wrapped_data_key: nil, erased_at: receipt.erased_at || Time.current) }
+      @service.delete(receipt.object_key)
+      receipt
+    end
+
+    private
+
+    def upload(receipt, scope, data_key, expected_selection)
+      Dir.mktmpdir('archive') do |directory|
+        path = File.join(directory, 'archive')
+        header = { application: @application, key_fingerprint: receipt.key_fingerprint }
+        result = ArchiveFile.new(path: path, data_key: data_key)
+                            .write(scope, header: header, max_bytes: @max_bytes, expected_selection: expected_selection)
+        receipt.update!(contents(result))
+        File.open(path, 'rb') { |file| @service.upload(receipt.object_key, file, checksum: Digest::MD5.file(path).base64digest) }
+        receipt.update!(uploaded_at: Time.current)
+      end
+    end
+
+    def contents(manifest)
+      tables = manifest.fetch(:tables)
+      manifest.slice(:byte_size, :sha256, :selection_sha256, :schema_sha256, :snapshot_at)
+              .merge(tables: tables, rows_count: tables.values.sum { |t| t[:rows] }, units_count: tables.values.sum { |t| t[:units] })
+    end
+
+    def verify!(receipt)
+      started = Time.current
+      readback!(receipt)
+      # An older receipt stays valid until its replacement is proven.
+      ArchiveReceipt.transaction do
+        # Another archive of the same rows may have withdrawn this one meanwhile.
+        raise Invalid, 'archive was replaced while it was written' unless receipt.lock!.cancelled_at.nil? && receipt.erased_at.nil?
+
+        ArchiveReceipt.verified.where(scope_type: receipt.scope_type, scope_id: receipt.scope_id).find_each(&:cancel!)
+        receipt.archive_checks.create!(kind: 'readback', outcome: 'passed', started_at: started, finished_at: Time.current)
+        receipt.update!(verified_at: Time.current)
+        yield receipt if block_given?
+      end
+    rescue Invalid, ActiveStorage::Error => e
+      receipt.archive_checks.create!(kind: 'readback', outcome: 'failed', error_class: e.class.name,
+                                     started_at: started, finished_at: Time.current)
+      raise
+    end
+
+    def readback!(receipt)
+      with_archive(receipt) do |archive|
+        archive.read do |manifest, _rows, _blobs|
+          same = manifest.values_at(:scope_type, :scope_id, :selection_sha256) ==
+                 [receipt.scope_type, receipt.scope_id, receipt.selection_sha256]
+          raise Invalid, 'stored archive differs from its receipt' unless same
+        end
+      end
+    end
+  end
+end

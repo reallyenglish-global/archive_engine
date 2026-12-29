@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0
+
+First version, taken from `reallyenglish-global/turtle@76d3729fd`.
+
+- The nine engine files and the `ArchiveReceipt` and `ArchiveCheck` models are
+  unchanged, with one exception: `ArchiveEngine::Store.new` now requires
+  `application:`. It used to default to `'turtle'`.
+- The migration creates `archive_receipts` and `archive_checks`. The
+  `archive_runs` table and the `ArchiveRun` model stay in Turtle: they are the
+  state of Turtle's nightly job, not part of an archive.
