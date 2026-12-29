@@ -57,3 +57,36 @@ class LearnerScope < ArchiveEngine::Scope
     end
   end
 end
+
+# A nightly job over every course, one course per step, open from 22:00 UTC.
+class CourseEventsRun < ArchiveEngine::NightlyRun
+  def self.window?(now) = now.utc.hour >= 22
+  def self.night(now) = now.utc.to_date
+
+  def initialize(run:, store:, guard:)
+    super(run: run, guard: guard)
+    @store = store
+  end
+
+  private
+
+  def log_name = 'course_events'
+
+  def advanced?(_deadline)
+    id = Course.where('id > ?', @run.cursor_id).order(:id).pick(:id)
+    return stop('complete') if id.nil?
+
+    archive(id)
+    save_checkpoint(cursor_id: id)
+    true
+  end
+
+  def archive(id)
+    @store.archive(CourseEventsScope.new(id)) { |receipt| charge(receipt) }
+  rescue LeaseLost
+    raise
+  rescue StandardError => e
+    @run.reload
+    failed(e, id)
+  end
+end

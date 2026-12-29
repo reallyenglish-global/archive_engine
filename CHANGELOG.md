@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+The scheduling of an archive job moves into the engine, so every application
+gets the same limits.
+
+- `ArchiveRun` and a migration for `archive_runs`. The migration leaves an
+  existing table as it is.
+- `ArchiveEngine::ReplicationGuard`: says why bulk work must wait.
+- `ArchiveEngine::NightlyRun`: the lease, pause, window, deadline, nightly
+  budget, replication check and failure limit of a scheduled job. The
+  application subclasses it and says when the window is open and which scopes
+  to archive.
+
 ## 0.1.0
 
 First version, taken from `reallyenglish-global/turtle@76d3729fd`.

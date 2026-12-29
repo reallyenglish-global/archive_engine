@@ -2,6 +2,7 @@
 
 ENV['RAILS_ENV'] = 'test'
 require_relative 'dummy/config/environment'
+require 'active_support/testing/time_helpers'
 require_relative 'support/application'
 
 # A fresh database for every run: the engine's own migration, then the tables
@@ -36,7 +37,7 @@ RSpec.configure do |config|
   # Archives open their own transaction, so examples commit and clean up.
   config.after do
     ApplicationRecord.connection.execute(
-      'TRUNCATE learners, courses, events, snapshots, archive_checks, archive_receipts RESTART IDENTITY CASCADE'
+      'TRUNCATE learners, courses, events, snapshots, archive_checks, archive_receipts, archive_runs RESTART IDENTITY CASCADE'
     )
     FileUtils.rm_rf(Rails.root.join('tmp/storage'))
   end

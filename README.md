@@ -21,6 +21,9 @@ tables. Both stay in the application.
 - Uploads through Active Storage, then downloads the object again and checks it
   against the receipt.
 - Restores into an isolated schema, compares row by row, and drops the schema.
+- Runs a scheduled job under limits an operator can change without a deploy:
+  one worker at a time, a pause, a nightly budget of units and bytes, a stop
+  after repeated failures, and a wait while a replica is behind.
 
 ## Requirements
 
@@ -31,7 +34,7 @@ it and live in the application's database.
 ## Installation
 
 ```ruby
-gem 'archive_engine', git: 'https://github.com/reallyenglish-global/archive_engine.git', tag: 'v0.1.0'
+gem 'archive_engine', git: 'https://github.com/reallyenglish-global/archive_engine.git', tag: 'v0.2.0'
 ```
 
 Copy the migration and run it:
@@ -84,6 +87,53 @@ for every receipt. Archives are not rewritten.
 
 A receipt whose `verified_at` is set says the rows can be restored. It is never
 permission to delete on its own.
+
+### A scheduled job
+
+Subclass `ArchiveEngine::NightlyRun`. The engine keeps the limits; the
+application says when the window is open and what to archive next:
+
+```ruby
+class CourseEventsRun < ArchiveEngine::NightlyRun
+  def self.window?(now) = now.utc.hour >= 22
+  def self.night(now) = now.utc.to_date
+
+  def initialize(run:, store:)
+    super(run: run)
+    @store = store
+  end
+
+  private
+
+  def log_name = 'course_events'
+
+  def advanced?(deadline)
+    id = Course.where('id > ?', @run.cursor_id).order(:id).pick(:id)
+    return stop('complete') if id.nil?
+
+    @store.archive(CourseEventsScope.new(id)) { |receipt| charge(receipt) }
+    save_checkpoint(cursor_id: id)
+    true
+  end
+end
+```
+
+An operator creates the run, which starts paused, and resumes it:
+
+```ruby
+run = ArchiveRun.create!(name: 'course_events_nightly', scope_type: 'course_events', units_per_night: 10_000)
+run.resume!
+```
+
+A scheduler then calls it as often as it likes; each call continues from the
+saved cursor:
+
+```ruby
+CourseEventsRun.new(run: run, store: store).call(deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 15)
+```
+
+`ArchiveEngine::ReplicationGuard` makes the job wait while the database has no
+replica or a replica is behind. Pass another `guard:` where that does not apply.
 
 ## Development
 
