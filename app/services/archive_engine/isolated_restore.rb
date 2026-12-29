@@ -9,10 +9,15 @@ module ArchiveEngine
   # Files kept with the rows are checked when the archive is opened; they are
   # not written anywhere.
   class IsolatedRestore
-    STATEMENT_TIMEOUT = '60s'
+    STATEMENT_TIMEOUT_MS = 60_000
     LOCK_TIMEOUT = '2s'
 
-    def initialize(store)
+    def initialize(store, statement_timeout_ms: STATEMENT_TIMEOUT_MS)
+      unless statement_timeout_ms.is_a?(Integer) && statement_timeout_ms.between?(1, 2_147_483_647)
+        raise ArgumentError, 'invalid statement timeout in milliseconds'
+      end
+
+      @statement_timeout_ms = statement_timeout_ms
       @store = store
     end
 
@@ -40,7 +45,7 @@ module ArchiveEngine
       result = nil
       ApplicationRecord.transaction(requires_new: true) do
         @db = ApplicationRecord.connection
-        @db.execute("SET LOCAL statement_timeout = '#{STATEMENT_TIMEOUT}'")
+        @db.execute("SET LOCAL statement_timeout = #{@statement_timeout_ms}")
         @db.execute("SET LOCAL lock_timeout = '#{LOCK_TIMEOUT}'")
         @db.execute("CREATE SCHEMA #{schema}")
         StagedRows.fill(@db, rows)

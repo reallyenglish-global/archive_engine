@@ -52,6 +52,10 @@ module ArchiveEngine
     end
 
     def unwrap(wrapped, fingerprint:, context:)
+      unless wrapped.is_a?(String) && wrapped.bytesize == NONCE_BYTES + KEY_BYTES + TAG_BYTES
+        raise Invalid, 'invalid wrapped key length'
+      end
+
       key = @keys[fingerprint] or raise Invalid, 'archive was written with an unknown key'
       cipher = OpenSSL::Cipher.new('aes-256-gcm').decrypt
       cipher.key = key
