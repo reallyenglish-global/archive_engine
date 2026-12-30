@@ -48,6 +48,51 @@ def check_nightly(run, lagging:)
   puts "PASS nightly #{lagging ? 'deferred' : 'resumed'}"
 end
 
+CrashingRun = Class.new(ProbeRun) do
+  private
+
+  def advanced?(_deadline)
+    ArchiveRun.transaction do
+      save_checkpoint(cursor_id: 99)
+      exit! 42 # Simulate worker death before commit, bypassing lease cleanup.
+    end
+  end
+end
+
+def crash_worker(run, primary, socket)
+  ApplicationRecord.connection_pool.disconnect!
+  pid = fork do
+    connect(primary, socket, 55_431)
+    CrashingRun.new(run: run).call(deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30)
+  ensure
+    exit! 1
+  end
+  worker = Process.detach(pid)
+  unless worker.join(15)
+    Process.kill('KILL', pid)
+    worker.join
+    raise 'Worker timed out'
+  end
+  raise 'Worker did not reach the checkpoint' unless worker.value.exitstatus == 42
+
+  connect(primary, socket, 55_431)
+end
+
+def check_crash_recovery(primary, socket)
+  run = ArchiveRun.create!(name: 'crash', scope_type: 'Probe', paused: false, units_per_night: 10)
+  crash_worker(run, primary, socket)
+  lease = run.reload.leased_until
+  raise 'Expected an abandoned lease' unless lease&.future?
+  raise 'Uncommitted cursor survived' unless run.cursor_id.zero?
+
+  acquired = ProbeRun.new(run: run).call(deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30)
+  raise 'Active lease was stolen' if acquired || run.reload.leased_until != lease || !run.cursor_id.zero?
+
+  run.update!(leased_until: 1.second.ago)
+  check_nightly(run, lagging: false)
+  puts 'PASS: worker crash rolls back checkpoint, blocks early retry and resumes after lease expiry'
+end
+
 def start_server(path, socket, port)
   raise 'Unsafe temporary path' unless socket.match?(%r{\A[/a-zA-Z0-9_.-]+\z})
 
@@ -142,6 +187,7 @@ Dir.mktmpdir('guard') do |socket|
       check(nil)
 
       check_recovery(db, primary, standby, socket)
+      check_crash_recovery(primary, socket)
     end
     check('no_replica')
     disconnected = ArchiveRun.create!(name: 'disconnected', scope_type: 'Probe', paused: false, units_per_night: 10)
