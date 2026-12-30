@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Support `charge(receipt, cursor_id: id)` to checkpoint a completed nightly step
+  in the receipt verification transaction.
+
 - Licensed under the MIT License.
 
 ## 0.2.1

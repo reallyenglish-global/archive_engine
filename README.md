@@ -111,12 +111,16 @@ class CourseEventsRun < ArchiveEngine::NightlyRun
     id = Course.where('id > ?', @run.cursor_id).order(:id).pick(:id)
     return stop('complete') if id.nil?
 
-    @store.archive(CourseEventsScope.new(id)) { |receipt| charge(receipt) }
-    save_checkpoint(cursor_id: id)
+    @store.archive(CourseEventsScope.new(id)) { |receipt| charge(receipt, cursor_id: id) }
     true
   end
 end
 ```
+
+For one receipt per step, pass `cursor_id:` to `charge` inside the archive block.
+Verification, budget and cursor then commit together. Saving the cursor after
+`archive` returns can repeat a completed step after an interruption. Omit the
+keyword when the receipt does not finish the step.
 
 An operator creates the run, which starts paused, and resumes it:
 
