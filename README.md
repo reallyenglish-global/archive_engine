@@ -154,3 +154,17 @@ its schema on every run. Set `DATABASE_URL`, or `DATABASE_HOST` and
 - Rows use PostgreSQL JSONB semantics. JSON whitespace, key order and duplicate keys are not preserved (last value wins). Store original text separately if byte fidelity matters.
 - The immutable header records the original key fingerprint. After rewrapping, use the receipt for the current fingerprint.
 - Specs rebuild the public schema. Use a disposable PostgreSQL database named `archive_engine_test` only.
+
+## Optional streaming replication test
+
+As a non-root user with PostgreSQL server tools (`initdb`, `pg_ctl` and
+`pg_basebackup`) from the same installation on `PATH`, run:
+
+```sh
+bundle exec ruby script/test_streaming_replication.rb
+```
+
+This starts a disposable primary and standby on private Unix sockets.
+It checks the guard before streaming, on the standby, during healthy
+replication, with an inactive slot, after slot removal and after disconnect.
+It does not need an application database.
