@@ -7,12 +7,23 @@ module ArchiveEngine
   class Store
     # @param keyring [Keyring]
     # @param application [String] written into the clear-text header
-    def initialize(service_name:, keyring:, application:, max_bytes: 1.gigabyte)
+    def initialize(service_name:, keyring:, application:, max_bytes: 1.gigabyte, persistence: Persistence::Postgres.new)
+      @persistence = persistence
       @service = ActiveStorage::Blob.services.fetch(service_name)
       @service_name = service_name
       @keyring = keyring
       @application = application
       @max_bytes = max_bytes
+    end
+
+    # Read-only snapshot. Presence alone never establishes integrity.
+    def reconcile(receipt, stale_before:)
+      return :inactive if receipt.cancelled_at || receipt.erased_at
+      return :wrong_service unless receipt.service_name == @service_name
+      return :in_progress if !receipt.verified_at && receipt.updated_at >= stale_before
+      return :missing unless @service.exist?(receipt.object_key)
+
+      receipt.verified_at ? :present : :uncommitted
     end
 
     # Yields the receipt inside the transaction that marks it verified, so the
@@ -21,10 +32,10 @@ module ArchiveEngine
     # @return [ArchiveReceipt] a verified receipt
     def archive(scope, expected_selection: nil, &)
       # Left by an interrupted attempt. Its object, if any, stays traceable.
-      ArchiveReceipt.current.of(scope).where(verified_at: nil).find_each(&:cancel!)
+      @persistence.cancel_pending(scope)
       object_key = "archives/#{scope.scope_type}/#{scope.scope_id}/#{SecureRandom.uuid}"
       data_key = SecureRandom.random_bytes(Keyring::KEY_BYTES)
-      receipt = ArchiveReceipt.create!(
+      receipt = @persistence.create(
         scope_type: scope.scope_type, scope_id: scope.scope_id, subject_user_id: scope.subject_user_id,
         format: ArchiveFile::FORMAT, service_name: @service_name, object_key: object_key,
         key_fingerprint: @keyring.current, wrapped_data_key: @keyring.wrap(data_key, context: object_key)
@@ -108,19 +119,10 @@ module ArchiveEngine
               .merge(tables: tables, rows_count: tables.values.sum { |t| t[:rows] }, units_count: tables.values.sum { |t| t[:units] })
     end
 
-    def verify!(receipt)
+    def verify!(receipt, &)
       started = Time.current
       readback!(receipt)
-      # An older receipt stays valid until its replacement is proven.
-      ArchiveReceipt.transaction do
-        # Another archive of the same rows may have withdrawn this one meanwhile.
-        raise Invalid, 'archive was replaced while it was written' unless receipt.lock!.cancelled_at.nil? && receipt.erased_at.nil?
-
-        ArchiveReceipt.verified.where(scope_type: receipt.scope_type, scope_id: receipt.scope_id).find_each(&:cancel!)
-        receipt.archive_checks.create!(kind: 'readback', outcome: 'passed', started_at: started, finished_at: Time.current)
-        receipt.update!(verified_at: Time.current)
-        yield receipt if block_given?
-      end
+      @persistence.commit(receipt, started, &)
     rescue Invalid, ActiveStorage::Error => e
       receipt.archive_checks.create!(kind: 'readback', outcome: 'failed', error_class: e.class.name,
                                      started_at: started, finished_at: Time.current)

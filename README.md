@@ -178,3 +178,20 @@ It does not need an application database.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+## Receipt persistence and interrupted writes
+
+`Store` defaults to `ArchiveEngine::Persistence::Postgres`. A replacement passed via
+`persistence:` must pass the atomic persistence examples. The receipt and the caller's
+checkpoint must share a database transaction and connection. Source queries, restore
+and worker coordination still require PostgreSQL. SQLite and MySQL are not yet certified.
+Redis may supplement durable evidence, not replace it or join a SQL transaction.
+
+Call `store.reconcile(receipt, stale_before: 1.hour.ago)` with a freshly loaded receipt.
+This is read-only. Skip `:inactive` or `:in_progress`; check configuration for
+`:wrong_service`. `:present` confirms presence only, not integrity. Investigate
+`:missing` and storage exceptions separately; neither permits source deletion.
+For `:uncommitted`, confirm the writer stopped and retry the normal archive operation
+from the source. Never promote a leftover upload to verified evidence.
+
+Isolated verification materializes embedded files in temporary storage and checks
+sizes and digests without uploading to live storage. Allow disk space for all files.
