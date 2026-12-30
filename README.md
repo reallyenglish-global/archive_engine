@@ -34,7 +34,7 @@ it and live in the application's database.
 ## Installation
 
 ```ruby
-gem 'archive_engine', git: 'https://github.com/reallyenglish-global/archive_engine.git', tag: 'v0.2.1'
+gem 'archive_engine', git: 'https://github.com/reallyenglish-global/archive_engine.git', tag: 'v0.2.2'
 ```
 
 Copy the migration and run it:
