@@ -109,6 +109,16 @@ RSpec.describe ArchiveEngine do
   end
 
   describe ArchiveEngine::Store do
+    it 'rejects unusable digests before downloading the archive' do
+      receipt = store.archive(scope)
+      allow(service).to receive(:download).and_call_original
+      [nil, 'g' * 64, 'a' * 63].each do |digest|
+        receipt.sha256 = digest
+        expect { store.with_archive(receipt) { raise 'unexpected yield' } }.to raise_error(invalid, /differs/)
+      end
+      expect(service).not_to have_received(:download)
+    end
+
     it 'fails receipt size validation even if the digest matches' do
       receipt = store.archive(scope)
       receipt.byte_size += 1

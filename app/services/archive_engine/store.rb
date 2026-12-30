@@ -76,7 +76,7 @@ module ArchiveEngine
     def download!(receipt, path)
       remaining = receipt.byte_size
       mismatch = 'stored archive differs from its receipt'
-      raise Invalid, mismatch unless remaining&.positive?
+      raise Invalid, mismatch unless remaining&.positive? && /\A[0-9a-f]{64}\z/.match?(receipt.sha256)
 
       digest = Digest::SHA256.new
       File.open(path, 'wb', 0o600) do |file|

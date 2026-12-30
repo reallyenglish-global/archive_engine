@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject missing or malformed SHA-256 values before downloading an archive.
+
 - Stop oversized downloads before writing the excess chunk and require the receipt size and SHA-256 to match before restore.
 
 - Persist the nightly failure limit and stop reason together. Honor the limit on restart even if an older worker left the stop reason unset.
