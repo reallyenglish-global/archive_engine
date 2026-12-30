@@ -48,6 +48,20 @@ RSpec.describe ArchiveEngine::NightlyRun do
     resume_and_check_receipts
   end
 
+  it 'replaces an unverified receipt after interruption following upload' do
+    allow(store).to receive(:upload).and_wrap_original do |original, *args|
+      original.call(*args)
+      raise Interrupt
+    end
+    expect { nightly.call(deadline: far) }.to raise_error(Interrupt)
+    abandoned = ArchiveReceipt.current.sole
+    expect(abandoned).not_to be_verified
+    expect(run.reload).to have_attributes(cursor_id: 0, night_units: 0, night_bytes: 0)
+    allow(store).to receive(:upload).and_call_original
+    resume_and_check_receipts
+    expect(ArchiveReceipt.current.exists?(abandoned.id)).to be(false)
+  end
+
   it 'rolls back the cursor and budget when interrupted inside verification' do
     allow(nightly).to receive(:charge).and_wrap_original do |original, receipt, **options|
       original.call(receipt, **options)
