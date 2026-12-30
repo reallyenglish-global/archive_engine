@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Persist the nightly failure limit and stop reason together. Honor the limit on restart even if an older worker left the stop reason unset.
+
 ## 0.2.2
 
 - Support `charge(receipt, cursor_id: id)` to checkpoint a completed nightly step

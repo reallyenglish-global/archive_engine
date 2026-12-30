@@ -129,6 +129,31 @@ RSpec.describe ArchiveEngine::NightlyRun do
     expect(run.reload.unhealthy_since).to be_nil
   end
 
+  it 'persists the stop together with the third failure even if interrupted' do
+    allow(service).to receive(:upload).and_raise(ActiveStorage::IntegrityError)
+    allow(nightly).to receive(:save_checkpoint).and_wrap_original do |original, **attrs|
+      result = original.call(**attrs)
+      raise Interrupt if attrs[:night_failures] == 3
+
+      result
+    end
+
+    expect { nightly.call(deadline: far) }.to raise_error(Interrupt)
+    expect(run.reload.stopped_reason).to eq('failures')
+  end
+
+  it 'honors an interrupted failure limit until the next night' do
+    run.update!(night: CourseEventsRun.night(Time.current), night_failures: 3)
+    nightly.call(deadline: far)
+    expect(archived).to be_empty
+    expect(run.reload.stopped_reason).to eq('failures')
+
+    travel 1.day
+    nightly.call(deadline: far)
+    expect(archived).not_to be_empty
+    expect(run.reload.night_failures).to eq(0)
+  end
+
   it 'counts failures, logs only the error class, and stops after three' do
     allow(service).to receive(:upload).and_raise(ActiveStorage::IntegrityError, 'learner@example.test')
     allow(Rails.logger).to receive(:error)
