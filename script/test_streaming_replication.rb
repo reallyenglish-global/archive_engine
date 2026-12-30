@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require 'active_record'
+require 'rails'
+require 'active_support/core_ext/numeric/time'
 require 'active_support/core_ext/numeric/bytes'
 require 'active_support/core_ext/string/filters'
 require 'timeout'
@@ -14,6 +16,37 @@ end
 
 # Run outside Rails: never inherit application or libpq connection settings.
 ENV.delete_if { |key, _| key.start_with?('PG') || key == 'DATABASE_URL' }
+
+require_relative '../app/models/archive_run'
+require_relative '../app/services/archive_engine/nightly_run'
+require_relative '../db/migrate/20261229110000_create_archive_runs'
+
+Rails.logger = Logger.new($stdout)
+
+ProbeRun = Class.new(ArchiveEngine::NightlyRun) do
+  def self.window?(_now) = true
+  def self.night(_now) = Date.new(2026, 1, 1)
+
+  private
+
+  def log_name = 'probe'
+
+  def advanced?(_deadline)
+    save_checkpoint(cursor_id: 1)
+    false
+  end
+end
+
+def check_nightly(run, lagging:)
+  ProbeRun.new(run: run).call(deadline: Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30)
+  run.reload
+  raise 'Lease not released' if run.leased_until
+  raise 'Unexpected stop' if run.stopped_reason
+  raise 'Incorrect lag marker' unless run.unhealthy_since.present? == lagging
+  raise 'Unexpected cursor' unless run.cursor_id == (lagging ? 0 : 1)
+
+  puts "PASS nightly #{lagging ? 'deferred' : 'resumed'}"
+end
 
 def start_server(path, socket, port)
   raise 'Unsafe temporary path' unless socket.match?(%r{\A[/a-zA-Z0-9_.-]+\z})
@@ -65,6 +98,17 @@ def resume_replay(standby, socket, target)
   Timeout.timeout(15) { sleep 0.1 until replica.select_value(caught_up) }
 end
 
+def check_recovery(db, primary, standby, socket)
+  CreateArchiveRuns.new.exec_migration(db, :up)
+  run = ArchiveRun.create!(name: 'probe', scope_type: 'Probe', paused: false, units_per_night: 10)
+  target = induce_lag(primary, standby, socket)
+  check_nightly(run, lagging: true)
+  resume_replay(standby, socket, target)
+  connect(primary, socket, 55_431)
+  check(nil)
+  check_nightly(run, lagging: false)
+end
+
 Dir.mktmpdir('guard') do |socket|
   primary = File.join(socket, 'primary')
   standby = File.join(socket, 'standby')
@@ -83,10 +127,7 @@ Dir.mktmpdir('guard') do |socket|
       db.execute("SELECT pg_drop_replication_slot('guard_probe')")
       check(nil)
 
-      target = induce_lag(primary, standby, socket)
-      resume_replay(standby, socket, target)
-      connect(primary, socket, 55_431)
-      check(nil)
+      check_recovery(db, primary, standby, socket)
     end
     check('no_replica')
   end
