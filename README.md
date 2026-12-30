@@ -170,3 +170,7 @@ replication, with an inactive slot, after slot removal and after disconnect.
 CI runs the same test, including a pause in WAL replay to verify that the
 guard reports `replica_lag` and clears once the standby catches up.
 It does not need an application database.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Licensed under the MIT License.
+
 ## 0.2.1
 
 - Limit each SQL statement during isolated restore to 60 seconds by default.
