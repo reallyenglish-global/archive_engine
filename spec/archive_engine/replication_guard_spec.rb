@@ -28,6 +28,28 @@ RSpec.describe ArchiveEngine::ReplicationGuard do
     expect(reason('retained_bytes' => 1.gigabyte + 1)).to eq('wal_retained')
   end
 
+  it 'waits when the reader returns no row' do
+    expect(described_class.new(read: -> {}).reason).to eq('replication_unreadable')
+  end
+
+  it 'requires every metric even when its value can be null' do
+    healthy.each_key do |key|
+      expect(described_class.new(read: -> { healthy.except(key) }).reason).to eq('replication_unreadable')
+    end
+  end
+
+  it 'requires counts and byte distance for readable replicas' do
+    %w[standbys unreadable behind_bytes inactive_slots].each do |key|
+      expect(reason(key => nil)).to eq('replication_unreadable')
+    end
+  end
+
+  it 'allows idle connections without slots and preserves known stop reasons' do
+    expect(reason('retained_bytes' => nil)).to be_nil
+    expect(reason('standbys' => 0, 'behind_bytes' => nil)).to eq('no_replica')
+    expect(reason('unreadable' => 1, 'behind_bytes' => nil)).to eq('replica_unreadable')
+  end
+
   it 'waits when nothing can be read' do
     guard = described_class.new(read: -> { raise ActiveRecord::StatementInvalid })
     expect(guard.reason).to eq('replication_unreadable')
