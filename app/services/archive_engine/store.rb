@@ -44,8 +44,7 @@ module ArchiveEngine
       data_key = @keyring.unwrap(receipt.wrapped_data_key, fingerprint: receipt.key_fingerprint, context: receipt.object_key)
       Dir.mktmpdir('archive') do |directory|
         path = File.join(directory, 'archive')
-        File.open(path, 'wb', 0o600) { |file| @service.download(receipt.object_key) { |chunk| file.write(chunk) } }
-        raise Invalid, 'stored archive differs from its receipt' unless Digest::SHA256.file(path).hexdigest == receipt.sha256
+        download!(receipt, path)
 
         yield ArchiveFile.new(path: path, data_key: data_key)
       end
@@ -73,6 +72,23 @@ module ArchiveEngine
     end
 
     private
+
+    def download!(receipt, path)
+      remaining = receipt.byte_size
+      mismatch = 'stored archive differs from its receipt'
+      raise Invalid, mismatch unless remaining&.positive?
+
+      digest = Digest::SHA256.new
+      File.open(path, 'wb', 0o600) do |file|
+        @service.download(receipt.object_key) do |chunk|
+          raise Invalid, mismatch if chunk.bytesize > remaining
+
+          remaining -= file.write(chunk)
+          digest.update(chunk)
+        end
+      end
+      raise Invalid, mismatch unless remaining.zero? && digest.hexdigest == receipt.sha256
+    end
 
     def upload(receipt, scope, data_key, expected_selection)
       Dir.mktmpdir('archive') do |directory|

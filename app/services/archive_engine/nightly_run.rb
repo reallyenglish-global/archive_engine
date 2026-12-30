@@ -58,6 +58,7 @@ module ArchiveEngine
       check_lease!
       return false if @run.paused? || @run.stopped_reason || !self.class.window?(Time.current)
       return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+      return stop('failures') if @run.night_failures >= MAX_FAILURES
       return stop('budget') if @run.budget_spent?
 
       healthy?
@@ -76,8 +77,8 @@ module ArchiveEngine
       false
     end
 
-    def stop(reason)
-      save_checkpoint(stopped_reason: reason)
+    def stop(reason, **attributes)
+      save_checkpoint(**attributes, stopped_reason: reason)
       Rails.logger.info("#{log_name}.stopped #{@run.attributes.slice('night', 'night_units', 'night_bytes', 'night_failures', 'stopped_reason').to_json}")
       nil
     end
@@ -94,8 +95,11 @@ module ArchiveEngine
     # The class only: a database message can contain learner data.
     def failed(error, scope_id)
       Rails.logger.error("#{log_name}.failed scope_id=#{scope_id} error=#{error.class}")
-      save_checkpoint(night_failures: @run.night_failures + 1)
-      stop('failures') if @run.night_failures >= MAX_FAILURES
+      failures = @run.night_failures + 1
+      return stop('failures', night_failures: failures) if failures >= MAX_FAILURES
+
+      save_checkpoint(night_failures: failures)
+      nil
     end
   end
 end
