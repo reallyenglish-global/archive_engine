@@ -130,5 +130,7 @@ Dir.mktmpdir('guard') do |socket|
       check_recovery(db, primary, standby, socket)
     end
     check('no_replica')
+    disconnected = ArchiveRun.create!(name: 'disconnected', scope_type: 'Probe', paused: false, units_per_night: 10)
+    check_nightly(disconnected, lagging: true)
   end
 end
