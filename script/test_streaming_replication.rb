@@ -3,6 +3,7 @@
 require 'active_record'
 require 'active_support/core_ext/numeric/bytes'
 require 'active_support/core_ext/string/filters'
+require 'timeout'
 require 'tmpdir'
 require_relative '../app/services/archive_engine/replication_guard'
 
@@ -45,6 +46,25 @@ def check(expected)
   puts "PASS: #{expected || 'healthy'}"
 end
 
+def induce_lag(primary, standby, socket)
+  connect(standby, socket, 55_432).execute('SELECT pg_wal_replay_pause()')
+  db = connect(primary, socket, 55_431)
+  # Force a write before each segment switch, even on an idle primary.
+  6.times do
+    db.execute("SELECT pg_create_restore_point('guard_probe')")
+    db.execute('SELECT pg_switch_wal()')
+  end
+  check('replica_lag')
+  db.select_value('SELECT pg_current_wal_lsn()::text')
+end
+
+def resume_replay(standby, socket, target)
+  replica = connect(standby, socket, 55_432)
+  replica.execute('SELECT pg_wal_replay_resume()')
+  caught_up = "SELECT pg_last_wal_replay_lsn() >= #{replica.quote(target)}::pg_lsn"
+  Timeout.timeout(15) { sleep 0.1 until replica.select_value(caught_up) }
+end
+
 Dir.mktmpdir('guard') do |socket|
   primary = File.join(socket, 'primary')
   standby = File.join(socket, 'standby')
@@ -61,6 +81,11 @@ Dir.mktmpdir('guard') do |socket|
       db.execute("SELECT pg_create_physical_replication_slot('guard_probe')")
       check('slot_inactive')
       db.execute("SELECT pg_drop_replication_slot('guard_probe')")
+      check(nil)
+
+      target = induce_lag(primary, standby, socket)
+      resume_replay(standby, socket, target)
+      connect(primary, socket, 55_431)
       check(nil)
     end
     check('no_replica')
