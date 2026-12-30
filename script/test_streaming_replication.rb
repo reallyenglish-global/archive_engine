@@ -32,7 +32,7 @@ ProbeRun = Class.new(ArchiveEngine::NightlyRun) do
   def log_name = 'probe'
 
   def advanced?(_deadline)
-    save_checkpoint(cursor_id: 1)
+    save_checkpoint(cursor_id: @run.cursor_id + 1)
     false
   end
 end
@@ -94,6 +94,10 @@ end
 def resume_replay(standby, socket, target)
   replica = connect(standby, socket, 55_432)
   replica.execute('SELECT pg_wal_replay_resume()')
+  wait_for_replay(replica, target)
+end
+
+def wait_for_replay(replica, target)
   caught_up = "SELECT pg_last_wal_replay_lsn() >= #{replica.quote(target)}::pg_lsn"
   Timeout.timeout(15) { sleep 0.1 until replica.select_value(caught_up) }
 end
@@ -107,6 +111,16 @@ def check_recovery(db, primary, standby, socket)
   connect(primary, socket, 55_431)
   check(nil)
   check_nightly(run, lagging: false)
+end
+
+def retry_after_reconnect(primary, standby, socket, run)
+  target = ApplicationRecord.connection.select_value('SELECT pg_current_wal_lsn()::text')
+  start_server(standby, socket, 55_432) do
+    wait_for_replay(connect(standby, socket, 55_432), target)
+    connect(primary, socket, 55_431)
+    check(nil)
+    check_nightly(run, lagging: false)
+  end
 end
 
 Dir.mktmpdir('guard') do |socket|
@@ -132,5 +146,6 @@ Dir.mktmpdir('guard') do |socket|
     check('no_replica')
     disconnected = ArchiveRun.create!(name: 'disconnected', scope_type: 'Probe', paused: false, units_per_night: 10)
     check_nightly(disconnected, lagging: true)
+    retry_after_reconnect(primary, standby, socket, disconnected)
   end
 end
