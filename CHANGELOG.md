@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- Limit each SQL statement during isolated restore to 60 seconds by default.
+  The timeout is configurable and applies only within the restore transaction.
+- Validate wrapped key length before unwrapping.
+- Document JSONB normalization and how to use the receipt after rewrapping.
+- Check the configured and connected test database before resetting the schema.
+
+No archive format change or database migration is required.
+
 ## 0.2.0
 
 The scheduling of an archive job moves into the engine, so every application
