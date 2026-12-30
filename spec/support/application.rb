@@ -77,16 +77,16 @@ class CourseEventsRun < ArchiveEngine::NightlyRun
     return stop('complete') if id.nil?
 
     archive(id)
-    save_checkpoint(cursor_id: id)
     true
   end
 
   def archive(id)
-    @store.archive(CourseEventsScope.new(id)) { |receipt| charge(receipt) }
+    @store.archive(CourseEventsScope.new(id)) { |receipt| charge(receipt, cursor_id: id) }
   rescue LeaseLost
     raise
   rescue StandardError => e
     @run.reload
     failed(e, id)
+    save_checkpoint(cursor_id: id) # This example skips logged failures.
   end
 end

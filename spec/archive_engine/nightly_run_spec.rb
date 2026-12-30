@@ -29,6 +29,36 @@ RSpec.describe ArchiveEngine::NightlyRun do
     expect(run.night_bytes).to eq(ArchiveReceipt.sum(:byte_size))
   end
 
+  def resume_and_check_receipts
+    CourseEventsRun.new(run: ArchiveRun.find(run.id), store: store, guard: guard).call(deadline: far)
+    expect(archived).to eq(courses.map(&:id))
+    expect(run.reload).to have_attributes(night_units: 3, night_bytes: ArchiveReceipt.verified.sum(:byte_size),
+                                          cursor_id: courses.last.id, stopped_reason: 'complete', leased_until: nil)
+  end
+
+  it 'resumes without repeating a scope interrupted just after commit' do
+    allow(store).to receive(:archive).and_wrap_original do |original, scope, &charge|
+      original.call(scope, &charge)
+      raise Interrupt
+    end
+    expect { nightly.call(deadline: far) }.to raise_error(Interrupt)
+    expect(archived).to eq([courses.first.id])
+    expect(run.reload.cursor_id).to eq(courses.first.id)
+    allow(store).to receive(:archive).and_call_original
+    resume_and_check_receipts
+  end
+
+  it 'rolls back the cursor and budget when interrupted inside verification' do
+    allow(nightly).to receive(:charge).and_wrap_original do |original, receipt, **options|
+      original.call(receipt, **options)
+      raise Interrupt
+    end
+    expect { nightly.call(deadline: far) }.to raise_error(Interrupt)
+    expect(archived).to be_empty
+    expect(run.reload).to have_attributes(cursor_id: 0, night_units: 0, night_bytes: 0)
+    resume_and_check_receipts
+  end
+
   it 'stops at the budget and continues the next night' do
     run.update!(units_per_night: 2)
     2.times { nightly.call(deadline: far) }

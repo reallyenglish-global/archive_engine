@@ -84,8 +84,11 @@ module ArchiveEngine
 
     # Call inside the block of Store#archive: it joins the receipt's final
     # transaction, so an archive is verified and paid for together or not at all.
-    def charge(receipt)
-      save_checkpoint(night_units: @run.night_units + receipt.units_count, night_bytes: @run.night_bytes + receipt.byte_size)
+    # Pass the cursor when this receipt completes the step.
+    def charge(receipt, cursor_id: nil)
+      attributes = { night_units: @run.night_units + receipt.units_count, night_bytes: @run.night_bytes + receipt.byte_size }
+      attributes[:cursor_id] = cursor_id unless cursor_id.nil?
+      save_checkpoint(**attributes)
     end
 
     # The class only: a database message can contain learner data.
