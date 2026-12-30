@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 (unreleased)
+## 0.2.1
 
 - Limit each SQL statement during isolated restore to 60 seconds by default.
   The timeout is configurable and applies only within the restore transaction.
