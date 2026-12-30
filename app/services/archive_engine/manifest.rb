@@ -56,6 +56,8 @@ module ArchiveEngine
 
     def verify_blobs!(manifest, blobs)
       declared = manifest.fetch(:blobs).to_h { |blob| [blob.fetch(:id).to_s, blob.values_at(:bytes, :sha256)] }
+      raise Invalid, 'duplicate file' unless declared.size == manifest.fetch(:blobs).size
+
       found = blobs.transform_values { |entry| [entry[:bytes], entry[:digest].hexdigest] }
       # A file of no bytes has no record at all.
       declared.each { |id, (bytes, _)| found[id] ||= [0, Digest::SHA256.hexdigest('')] if bytes.zero? }

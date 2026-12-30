@@ -109,6 +109,16 @@ RSpec.describe ArchiveEngine do
   end
 
   describe ArchiveEngine::Store do
+    it 'rejects unusable digests before downloading the archive' do
+      receipt = store.archive(scope)
+      allow(service).to receive(:download).and_call_original
+      [nil, 'g' * 64, 'a' * 63].each do |digest|
+        receipt.sha256 = digest
+        expect { store.with_archive(receipt) { raise 'unexpected yield' } }.to raise_error(invalid, /differs/)
+      end
+      expect(service).not_to have_received(:download)
+    end
+
     it 'fails receipt size validation even if the digest matches' do
       receipt = store.archive(scope)
       receipt.byte_size += 1
@@ -199,6 +209,19 @@ RSpec.describe ArchiveEngine do
   describe ArchiveEngine::IsolatedRestore do
     let(:restore) { described_class.new(store) }
 
+    it 'rejects corrupt restored attachment bytes' do
+      learner.files = { 'photo' => 'abc' }
+      saved = store.archive(learner)
+      allow(Digest::SHA256).to receive(:file).and_call_original
+      allow(Digest::SHA256).to receive(:file).with(/archive-blobs/).and_return(Digest::SHA256.new.update('bad'))
+      expect(restore.call(saved).outcome).to eq('failed')
+    end
+
+    it 'restores binary and empty files in isolation' do
+      learner.files = { 'photo' => "\x00\xFF".b, 'empty' => '' }
+      expect(restore.call(store.archive(learner)).outcome).to eq('passed')
+    end
+
     it 'rejects invalid statement timeouts' do
       [0, -1, 2_147_483_648, '20'].each do |value|
         expect { described_class.new(store, statement_timeout_ms: value) }.to raise_error(ArgumentError)
@@ -253,4 +276,44 @@ RSpec.describe ArchiveEngine do
       ActiveSupport::Notifications.unsubscribe(subscriber)
     end
   end
+
+  shared_examples 'atomic persistence' do
+    it 'does not mistake a storage outage for a missing archive' do
+      receipt = store.archive(scope)
+      allow(service).to receive(:exist?).and_raise(IOError)
+      expect { store.reconcile(receipt, stale_before: Time.current) }.to raise_error(IOError)
+    end
+
+    it 'excludes competing lease owners and releases after an exception' do
+      first = ArchiveRun.create!(name: 'first', scope_type: 'Course', units_per_night: 10, paused: false)
+      second = ArchiveRun.create!(name: 'second', scope_type: 'Course', units_per_night: 10, paused: false)
+      expect do
+        first.with_lease? do
+          expect(second.with_lease? { raise 'entered' }).to be(false)
+          raise 'crash'
+        end
+      end.to raise_error('crash')
+      expect(second.with_lease? { expect(second.reload.leased_until).not_to be_nil }).to be(true)
+    end
+
+    it 'rolls back verification on checkpoint failure and allows a fresh attempt' do
+      previous = store.archive(scope)
+      expect { store.archive(scope) { raise 'crash' } }.to raise_error('crash')
+      expect(previous.reload.cancelled_at).to be_nil
+      pending = ArchiveReceipt.order(:id).last
+      expect(pending.verified_at).to be_nil
+      expect(store.reconcile(pending, stale_before: 1.minute.from_now)).to eq(:uncommitted)
+      expect(store.archive(scope).verified_at).not_to be_nil
+      expect(pending.reload.cancelled_at).not_to be_nil
+    end
+
+    it 'reports missing objects without modifying verified evidence' do
+      receipt = store.archive(scope)
+      service.delete(receipt.object_key)
+      expect(store.reconcile(receipt, stale_before: Time.current)).to eq(:missing)
+      expect(receipt.reload.verified_at).not_to be_nil
+    end
+  end
+
+  it_behaves_like 'atomic persistence'
 end

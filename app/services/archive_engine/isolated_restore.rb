@@ -6,8 +6,7 @@ module ArchiveEngine
   # one. The schema never outlives the transaction and the application's own
   # tables are only read for their definition. The result is an ArchiveCheck.
   #
-  # Files kept with the rows are checked when the archive is opened; they are
-  # not written anywhere.
+  # Materialize embedded files privately and verify them independently of the stream.
   class IsolatedRestore
     STATEMENT_TIMEOUT_MS = 60_000
     LOCK_TIMEOUT = '2s'
@@ -27,7 +26,10 @@ module ArchiveEngine
       schema = "archive_restore_#{receipt.id}"
       tables = nil
       @store.with_archive(receipt) do |archive|
-        archive.read { |manifest, rows, _blobs| tables = load(schema, manifest, rows) }
+        archive.read do |manifest, rows, blobs|
+          tables = load(schema, manifest, rows)
+          restore_files(manifest, blobs)
+        end
       end
       record(receipt, schema, started, tables: tables, outcome: tables.values.all? { |t| t[:different].zero? } ? 'passed' : 'failed')
     rescue Invalid, ActiveStorage::Error, ActiveRecord::StatementInvalid => e
@@ -36,6 +38,25 @@ module ArchiveEngine
     end
 
     private
+
+    def restore_files(manifest, blobs)
+      return if manifest.fetch(:blobs).empty? # Stream validation still rejects undeclared files.
+
+      Dir.mktmpdir('archive-blobs') do |dir|
+        paths = {}
+        manifest.fetch(:blobs).each_with_index do |entry, index|
+          path = File.join(dir, index.to_s)
+          File.binwrite(path, '')
+          paths[entry.fetch(:id).to_s] = path
+        end
+        blobs.each do |id, chunk|
+          path = paths.fetch(id.to_s) { raise Invalid, 'unexpected file' }
+          File.open(path, 'ab') { |io| io.write(chunk) }
+        end
+        restored = paths.transform_values { |path| { bytes: File.size(path), digest: Digest::SHA256.file(path) } }
+        Manifest.verify_blobs!(manifest, restored)
+      end
+    end
 
     def record(receipt, schema, started, **result)
       receipt.archive_checks.create!(kind: 'isolated_restore', target: schema, started_at: started, finished_at: Time.current, **result)
