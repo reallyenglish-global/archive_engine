@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
 
 - Support `charge(receipt, cursor_id: id)` to checkpoint a completed nightly step
   in the receipt verification transaction.
