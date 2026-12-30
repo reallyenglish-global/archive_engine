@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop oversized downloads before writing the excess chunk and require the receipt size and SHA-256 to match before restore.
+
 - Persist the nightly failure limit and stop reason together. Honor the limit on restart even if an older worker left the stop reason unset.
 
 ## 0.2.2

@@ -109,6 +109,23 @@ RSpec.describe ArchiveEngine do
   end
 
   describe ArchiveEngine::Store do
+    it 'fails receipt size validation even if the digest matches' do
+      receipt = store.archive(scope)
+      receipt.byte_size += 1
+      check = ArchiveEngine::IsolatedRestore.new(store).call(receipt)
+      expect(check.outcome).to eq('failed')
+    end
+
+    it 'stops at the first chunk exceeding the receipt size' do
+      receipt = store.archive(scope)
+      allow(service).to receive(:download) do |_, &consume|
+        consume.call('x' * receipt.byte_size)
+        consume.call('x')
+        raise 'download continued past the limit'
+      end
+      expect { store.with_archive(receipt) { raise 'unexpected yield' } }.to raise_error(invalid, /differs/)
+    end
+
     it 'gives every archive its own key, so one can be erased and the master key replaced' do
       first = store.archive(scope)
       second = store.archive(learner)
