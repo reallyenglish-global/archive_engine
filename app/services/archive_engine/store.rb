@@ -19,10 +19,15 @@ module ArchiveEngine
     # Read-only snapshot. Presence alone never establishes integrity.
     def reconcile(receipt, stale_before:)
       receipt = @persistence.fetch(receipt.id)
-      return :inactive if receipt.cancelled_at || receipt.erased_at
-      return :wrong_service unless receipt.service_name == @service_name
-      return :in_progress if !receipt.verified_at && receipt.updated_at >= stale_before
-      return :missing unless @service.exist?(receipt.object_key)
+      state = reconciliation_guard(receipt, stale_before)
+      return state if state
+
+      exists = @service.exist?(receipt.object_key)
+      current = @persistence.fetch(receipt.id)
+      state = reconciliation_guard(current, stale_before)
+      return state if state
+      return :in_progress if current.object_key != receipt.object_key || current.verified_at != receipt.verified_at
+      return :missing unless exists
 
       receipt.verified_at ? :present : :uncommitted
     end
@@ -84,6 +89,13 @@ module ArchiveEngine
     end
 
     private
+
+    def reconciliation_guard(receipt, stale_before)
+      return :inactive if receipt.cancelled_at || receipt.erased_at
+      return :wrong_service unless receipt.service_name == @service_name
+
+      :in_progress if !receipt.verified_at && receipt.updated_at >= stale_before
+    end
 
     def download!(receipt, path)
       remaining = receipt.byte_size
