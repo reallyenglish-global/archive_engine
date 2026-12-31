@@ -209,6 +209,29 @@ RSpec.describe ArchiveEngine do
   describe ArchiveEngine::IsolatedRestore do
     let(:restore) { described_class.new(store) }
 
+    it 'records failure when a restored attachment disappears during verification' do
+      learner.files = { 'photo' => 'abc' }
+      saved = store.archive(learner)
+      allow(Digest::SHA256).to receive(:file).and_call_original
+      allow(Digest::SHA256).to receive(:file).with(/archive-blobs/).and_raise(Errno::ENOENT)
+
+      expect(restore.call(saved).outcome).to eq('failed')
+    end
+
+    it 'rejects unexpected files in the isolated attachment directory' do
+      learner.files = { 'photo' => 'abc' }
+      saved = store.archive(learner)
+      allow(Dir).to receive(:mktmpdir).and_call_original
+      allow(Dir).to receive(:mktmpdir).with('archive-blobs').and_wrap_original do |original, *args, **options, &block|
+        original.call(*args, **options) do |dir|
+          File.binwrite(File.join(dir, 'extra'), 'extra') if args.first == 'archive-blobs'
+          block.call(dir)
+        end
+      end
+
+      expect(restore.call(saved).outcome).to eq('failed')
+    end
+
     it 'rejects corrupt restored attachment bytes' do
       learner.files = { 'photo' => 'abc' }
       saved = store.archive(learner)

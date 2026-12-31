@@ -53,9 +53,14 @@ module ArchiveEngine
           path = paths.fetch(id.to_s) { raise Invalid, 'unexpected file' }
           File.open(path, 'ab') { |io| io.write(chunk) }
         end
+        expected = paths.values.map { |path| File.basename(path) }
+        raise Invalid, 'unexpected restored files' unless Dir.children(dir).sort == expected.sort
+
         restored = paths.transform_values { |path| { bytes: File.size(path), digest: Digest::SHA256.file(path) } }
         Manifest.verify_blobs!(manifest, restored)
       end
+    rescue SystemCallError, IOError
+      raise Invalid, 'cannot verify restored files'
     end
 
     def record(receipt, schema, started, **result)
