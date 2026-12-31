@@ -9,6 +9,27 @@ permissions:
   contents: read
 
 jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: archive_engine_contract
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 127.0.0.1:3306:3306
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+      - run: gem install mysql2 sqlite3 activerecord --no-document
+      - run: ruby script/metadata_contract.rb
+      - run: CONTRACT_MYSQL=1 ruby script/metadata_contract.rb
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10

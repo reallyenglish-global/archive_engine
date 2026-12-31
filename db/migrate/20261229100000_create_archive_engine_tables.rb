@@ -41,7 +41,7 @@ class CreateArchiveEngineTables < ActiveRecord::Migration[8.1]
       t.string :selection_sha256
       t.string :schema_sha256
       # { table => { rows:, units:, sha256:, columns: [] } }. Never row data.
-      t.jsonb :tables
+      t.column :tables, connection.adapter_name == 'PostgreSQL' ? :jsonb : :json
       t.datetime :snapshot_at
 
       # Lifecycle. Each is set once.
@@ -59,11 +59,7 @@ class CreateArchiveEngineTables < ActiveRecord::Migration[8.1]
       t.index :request_ref, where: 'request_ref IS NOT NULL'
       # At most one archive of the rows that are still online. Archives whose
       # rows were deleted online are permanent and accumulate beside it.
-      t.index %i[scope_type scope_id], unique: true, name: 'index_archive_receipts_on_current',
-                                       where: 'verified_at IS NOT NULL AND cancelled_at IS NULL AND source_deleted_at IS NULL AND erased_at IS NULL'
-
-      t.check_constraint "scope_type ~ '^[a-z][a-z0-9_]*$'", name: 'archive_receipt_scope_type'
-      t.check_constraint "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'", name: 'archive_receipt_sha256'
+      receipt_constraints(t)
       t.check_constraint 'uploaded_at IS NULL OR (sha256 IS NOT NULL AND byte_size IS NOT NULL ' \
                          'AND rows_count IS NOT NULL AND units_count IS NOT NULL AND tables IS NOT NULL)',
                          name: 'archive_receipt_uploaded_has_contents'
@@ -85,7 +81,7 @@ class CreateArchiveEngineTables < ActiveRecord::Migration[8.1]
       # Schema or database the rows were restored into.
       t.string :target
       # { table => { expected:, restored:, different: } }. Never row data.
-      t.jsonb :tables
+      t.column :tables, connection.adapter_name == 'PostgreSQL' ? :jsonb : :json
       t.string :error_class
       t.datetime :started_at, null: false
       t.datetime :finished_at, null: false
@@ -95,5 +91,29 @@ class CreateArchiveEngineTables < ActiveRecord::Migration[8.1]
       t.check_constraint "kind IN ('readback', 'isolated_restore', 'source_compare', 'live_restore')", name: 'archive_check_kind'
       t.check_constraint "outcome IN ('passed', 'failed')", name: 'archive_check_outcome'
     end
+  end
+
+  def receipt_constraints(table)
+    case connection.adapter_name
+    when 'SQLite'
+      table.index %i[scope_type scope_id], unique: true, name: 'index_archive_receipts_on_current', where: current_condition
+      table.check_constraint "scope_type GLOB '[a-z]*' AND scope_type NOT GLOB '*[^a-z0-9_]*'", name: 'archive_receipt_scope_type'
+      table.check_constraint "length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'", name: 'archive_receipt_sha256'
+    when 'Mysql2'
+      table.virtual :current_slot, type: :integer, as: "CASE WHEN #{current_condition} THEN 1 ELSE NULL END", stored: true
+      table.index %i[scope_type scope_id current_slot], unique: true, name: 'index_archive_receipts_on_current'
+      table.check_constraint "REGEXP_LIKE(scope_type, '^[a-z][a-z0-9_]*$', 'c')", name: 'archive_receipt_scope_type'
+      table.check_constraint "REGEXP_LIKE(sha256, '^[0-9a-f]{64}$', 'c')", name: 'archive_receipt_sha256'
+    else
+      table.index %i[scope_type scope_id], unique: true, name: 'index_archive_receipts_on_current',
+                                           where: 'verified_at IS NOT NULL AND cancelled_at IS NULL AND source_deleted_at IS NULL AND erased_at IS NULL'
+
+      table.check_constraint "scope_type ~ '^[a-z][a-z0-9_]*$'", name: 'archive_receipt_scope_type'
+      table.check_constraint "sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'", name: 'archive_receipt_sha256'
+    end
+  end
+
+  def current_condition
+    'verified_at IS NOT NULL AND cancelled_at IS NULL AND source_deleted_at IS NULL AND erased_at IS NULL'
   end
 end

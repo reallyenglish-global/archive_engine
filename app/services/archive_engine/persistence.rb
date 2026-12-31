@@ -3,7 +3,7 @@
 module ArchiveEngine
   module Persistence
     # Keeps receipt transitions and the caller checkpoint in one database transaction.
-    class Postgres
+    class Sql
       def cancel_pending(scope)
         ArchiveReceipt.current.of(scope).where(verified_at: nil).find_each(&:cancel!)
       end
@@ -27,5 +27,7 @@ module ArchiveEngine
         end
       end
     end
+
+    class Postgres < Sql; end
   end
 end

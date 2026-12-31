@@ -46,10 +46,24 @@ class ArchiveRun < ApplicationRecord
 
   private
 
+  def lease_taken?
+    case self.class.connection.adapter_name
+    when 'PostgreSQL'
+      self.class.connection.execute("SELECT pg_advisory_xact_lock(#{LEASE_LOCK})")
+    when 'SQLite'
+      # Obtain the writer lock before checking the global lease.
+      self.class.connection.execute('UPDATE archive_runs SET leased_until = leased_until WHERE 0 = 1')
+    when 'Mysql2'
+      return self.class.order(:id).lock.pluck(:leased_until).compact.any? { |expiry| expiry >= Time.current }
+    else
+      raise NotImplementedError, 'Unsupported lease adapter'
+    end
+    self.class.exists?(leased_until: Time.current..)
+  end
+
   def claim(token)
     self.class.transaction(requires_new: true) do
-      self.class.connection.execute("SELECT pg_advisory_xact_lock(#{LEASE_LOCK})")
-      next false if self.class.exists?(leased_until: Time.current..)
+      next false if lease_taken?
 
       self.class.where(id: id).update_all(leased_until: token) == 1 # rubocop:disable Rails/SkipsModelValidations
     end
