@@ -18,6 +18,7 @@ module ArchiveEngine
 
     # Read-only snapshot. Presence alone never establishes integrity.
     def reconcile(receipt, stale_before:)
+      receipt = @persistence.fetch(receipt.id)
       return :inactive if receipt.cancelled_at || receipt.erased_at
       return :wrong_service unless receipt.service_name == @service_name
       return :in_progress if !receipt.verified_at && receipt.updated_at >= stale_before

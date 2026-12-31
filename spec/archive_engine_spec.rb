@@ -285,6 +285,15 @@ RSpec.describe ArchiveEngine do
       expect(receipt.reload.verified?).to be(true)
     end
 
+    it 'checks current receipt state without modifying stale callers' do
+      receipt = store.archive(scope)
+      ArchiveReceipt.find(receipt.id).cancel!
+      allow(service).to receive(:exist?).and_call_original
+      2.times { expect(store.reconcile(receipt, stale_before: Time.current)).to eq(:inactive) }
+      expect(service).not_to have_received(:exist?)
+      expect(receipt.cancelled_at).to be_nil
+    end
+
     it 'does not mistake a storage outage for a missing archive' do
       receipt = store.archive(scope)
       allow(service).to receive(:exist?).and_raise(IOError)

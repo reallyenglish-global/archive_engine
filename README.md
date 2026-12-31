@@ -193,5 +193,7 @@ This is read-only. Skip `:inactive` or `:in_progress`; check configuration for
 For `:uncommitted`, confirm the writer stopped and retry the normal archive operation
 from the source. Never promote a leftover upload to verified evidence.
 
+Reconciliation reads the persisted receipt without changing the caller. Retry storage errors with backoff. If a verified object is missing, suspend deletion and investigate; presence alone is not integrity proof.
+
 Isolated verification materializes embedded files in temporary storage and checks
 sizes and digests without uploading to live storage. Allow disk space for all files.
