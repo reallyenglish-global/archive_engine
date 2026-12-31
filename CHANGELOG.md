@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.3.0
+
+- Add a persistence adapter boundary and SQLite/MySQL metadata contracts. PostgreSQL remains the default.
+- Reconcile interrupted archives without overlooking concurrent cancellation.
+- Verify restored directory membership, file sizes and SHA-256 digests on readback.
+
 - Reject missing or malformed SHA-256 values before downloading an archive.
 
 - Stop oversized downloads before writing the excess chunk and require the receipt size and SHA-256 to match before restore.
