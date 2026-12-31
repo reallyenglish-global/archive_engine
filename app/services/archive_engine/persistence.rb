@@ -16,7 +16,9 @@ module ArchiveEngine
         # An older receipt stays valid until its replacement is proven.
         ArchiveReceipt.transaction do
           # Another archive of the same rows may have withdrawn this one meanwhile.
-          raise Invalid, 'archive was replaced while it was written' unless receipt.lock!.cancelled_at.nil? && receipt.erased_at.nil?
+          receipt.lock!
+          raise Invalid, 'archive was already committed' if receipt.verified_at
+          raise Invalid, 'archive was replaced while it was written' if receipt.cancelled_at || receipt.erased_at
 
           ArchiveReceipt.verified.where(scope_type: receipt.scope_type, scope_id: receipt.scope_id).find_each(&:cancel!)
           receipt.archive_checks.create!(kind: 'readback', outcome: 'passed', started_at: started, finished_at: Time.current)
