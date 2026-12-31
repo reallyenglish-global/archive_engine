@@ -278,6 +278,13 @@ RSpec.describe ArchiveEngine do
   end
 
   shared_examples 'atomic persistence' do
+    it 'never replays a committed checkpoint' do
+      receipt = store.archive(scope)
+      adapter = ArchiveEngine::Persistence::Postgres.new
+      expect { adapter.commit(receipt, Time.current) { raise 'duplicate' } }.to raise_error(invalid)
+      expect(receipt.reload.verified?).to be(true)
+    end
+
     it 'does not mistake a storage outage for a missing archive' do
       receipt = store.archive(scope)
       allow(service).to receive(:exist?).and_raise(IOError)
